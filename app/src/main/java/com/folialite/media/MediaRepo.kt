@@ -39,10 +39,6 @@ object MediaRepo {
         private set
     @Volatile var positionMs: Long = 0L
         private set
-    @Volatile var durationMs: Long = 0L
-        private set
-    @Volatile var notificationAccess: Boolean = false
-        private set
 
     private var context: Context? = null
     private var controller: MediaController? = null
@@ -56,10 +52,6 @@ object MediaRepo {
         listener()
     }
 
-    fun removeListener(listener: () -> Unit) {
-        listeners.remove(listener)
-    }
-
     fun start(ctx: Context) {
         val app = ctx.applicationContext
         context = app
@@ -71,14 +63,7 @@ object MediaRepo {
         main.post { pollOnce() }
     }
 
-    fun stop() {
-        started = false
-        main.removeCallbacks(poll)
-        controller = null
-    }
-
     fun onNotificationAccessChanged(granted: Boolean) {
-        notificationAccess = granted
         notifyListeners()
         if (granted) refreshNow()
     }
@@ -220,13 +205,10 @@ object MediaRepo {
         val ctx = context ?: return
         val manager = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
             ?: return
-        if (manager == null) return
         val comp = component(ctx)
         val active = try {
-            notificationAccess = true
             manager.getActiveSessions(comp)
         } catch (_: SecurityException) {
-            notificationAccess = false
             null
         } catch (_: Exception) {
             null
@@ -299,7 +281,6 @@ object MediaRepo {
                 coverUrl = coverFor(key, meta),
                 packageName = chosen.packageName,
             )
-            durationMs = duration
             notifyListeners()
         } else {
             // 封面经常比歌名晚到（通知先发元数据，图过一会儿才补）：同一首歌里只要还没有封面，
@@ -312,7 +293,6 @@ object MediaRepo {
                     coverUrl = lateCover ?: track.coverUrl,
                 )
             }
-            durationMs = duration
         }
 
         playing = state?.state == PlaybackState.STATE_PLAYING ||

@@ -419,6 +419,7 @@ object LyricRepo {
             // 手动匹配的歌词已经写进磁盘缓存；清掉手动选择时也把那份缓存删掉，
             // 否则 autoSearch 读缓存又把刚清掉的手动结果装回来。
             runCatching { cacheFile(track).delete() }
+            invalidateCacheStats()
         }
         doc = null
         manual = false
@@ -428,16 +429,34 @@ object LyricRepo {
         if (track != null) matchAuto(track)
     }
 
-    fun cacheSizeBytes(): Long = runCatching {
-        cacheDir().listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
-    }.getOrDefault(0L)
+    // 缓存统计：页面每 700ms 轮询 state() 和 lyric()，各自都要 size/count。
+    // 目录内容很少变化，做一次遍历 + 短时缓存，避免高频重复扫描磁盘。
+    @Volatile private var cacheStatsCache: Pair<Long, Int>? = null
+    @Volatile private var cacheStatsAt = 0L
 
-    fun cacheFileCount(): Int = runCatching {
-        cacheDir().listFiles()?.count { it.isFile } ?: 0
-    }.getOrDefault(0)
+    private fun cacheStats(): Pair<Long, Int> {
+        val now = System.currentTimeMillis()
+        cacheStatsCache?.let { if (now - cacheStatsAt < 2000L) return it }
+        val files = runCatching { cacheDir().listFiles() }.getOrNull()
+            ?.filter { it.isFile }
+            ?: emptyList()
+        val stats = files.sumOf { it.length() } to files.size
+        cacheStatsCache = stats
+        cacheStatsAt = now
+        return stats
+    }
+
+    fun invalidateCacheStats() {
+        cacheStatsCache = null
+    }
+
+    fun cacheSizeBytes(): Long = cacheStats().first
+
+    fun cacheFileCount(): Int = cacheStats().second
 
     fun clearCache() {
         runCatching { cacheDir().listFiles()?.forEach { it.delete() } }
+        invalidateCacheStats()
     }
 
     private fun cacheDir(): File {
@@ -513,6 +532,7 @@ object LyricRepo {
             }
             cacheFile(track).writeText(json.toString())
             evictCacheIfNeeded()
+            invalidateCacheStats()
         }
     }
 
@@ -523,12 +543,14 @@ object LyricRepo {
         // 旧版缓存没有歌曲身份；宁可删掉重拉，也不能把上一首/错匹配的歌词再放出来。
         if (json.optInt("version") != 2 || !cacheMatchesTrack(json, track)) {
             file.delete()
+            invalidateCacheStats()
             return null
         }
         // 每次命中加一次使用次数，淘汰时先扔次数最少的。
         json.put("hits", json.optInt("hits", 0) + 1)
         file.writeText(json.toString())
         evictCacheIfNeeded()
+        invalidateCacheStats()
         LyricDoc(
             json.optString("source"),
             json.optString("title"),
@@ -553,6 +575,7 @@ object LyricRepo {
             total -= file.length()
             runCatching { file.delete() }
         }
+        if (ranked.any { !it.first.exists() }) invalidateCacheStats()
     }
 
     private fun cacheMatchesTrack(json: JSONObject, track: Track): Boolean {
@@ -659,8 +682,4 @@ object LyricRepo {
         }.toString()
     }
 
-    fun hasLyricAt(positionMs: Long): Boolean {
-        val currentDoc = doc ?: return false
-        return currentDoc.lines.isNotEmpty() && positionMs <= currentDoc.endMs + 5000
-    }
 }

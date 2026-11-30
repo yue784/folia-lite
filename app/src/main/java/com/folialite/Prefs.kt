@@ -36,13 +36,21 @@ object Prefs {
         set(value) = sp.edit().putString("last_music_package", value).apply()
 
     /** 记录过播放通知/媒体会话的 App，按最近一次出现排序。 */
-    fun knownMusicApps(): JSONArray = try {
-        JSONArray(sp.getString("known_music_apps", "[]") ?: "[]")
-    } catch (_: Exception) {
-        JSONArray()
+    @Volatile private var knownAppsCache: JSONArray? = null
+
+    fun knownMusicApps(): JSONArray {
+        knownAppsCache?.let { return it }
+        val parsed = try {
+            JSONArray(sp.getString("known_music_apps", "[]") ?: "[]")
+        } catch (_: Exception) {
+            JSONArray()
+        }
+        knownAppsCache = parsed
+        return parsed
     }
 
     fun saveKnownMusicApps(apps: JSONArray) {
+        knownAppsCache = apps
         sp.edit().putString("known_music_apps", apps.toString()).apply()
     }
 
